@@ -1,0 +1,8 @@
+# Section 2 · write this BEFORE `python run.py s2 matrix`. The run records when this file was saved.
+# check local suggests a worker count. Choose n_workers below before you predict.
+# matrix uses this count; an explicit --n must match it. Do not edit after measuring.
+# A number and one sentence of why. Wrong predictions cost nothing; missing reasoning does.
+n_workers: 8
+w1_route_cost:   {threads: 0.5, processes: 6.0, async: 1.0, why: "Route cost thường là tác vụ CPU-bound, cần tính toán độc lập trên nhiều input. Multiprocessing có thể tận dụng nhiều CPU core và vượt qua GIL; threads không phù hợp nếu phần lớn thời gian chạy Python CPU-bound. Async không giúp tăng tốc tác vụ tính toán."}
+w2_checksum:     {threads: 7.0, processes: 1.0, async: 4.0, why: "Checksum là tác vụ tính toán CPU-bound trên dữ liệu. Multiprocessing phù hợp khi xử lý nhiều file hoặc chunk độc lập. Threads thường không hiệu quả với Python CPU-bound; async không phù hợp vì không có I/O bất đồng bộ đáng kể"}
+w3_remote_call:  {threads: 6.0, processes: 4.0, async: 1.0, why: "Remote call chủ yếu chờ network I/O. Async cho phép nhiều request chạy đồng thời mà không cần tạo process hoặc thread riêng cho từng request, giảm overhead và tận dụng thời gian chờ."}
