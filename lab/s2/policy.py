@@ -50,15 +50,37 @@ def policy_cpu(obs: Obs, mem: dict) -> int:
 
 
 def policy_queue(obs: Obs, mem: dict) -> int:
-    """TODO (section 2, stage 6): scale on the work that is waiting, not on CPU.
+    """Scale on the work that is waiting, not on CPU.
 
-    Things a good answer thinks about (no formula given on purpose):
-      * how much work one worker clears per decision interval
-      * workers that are still starting will help soon, but not now
-      * a burst that lasts less than one cold start
-      * scaling down too eagerly, then paying the cold start again
+    * A non-empty queue means the ready workers are saturated, so the arrival rate is roughly
+      what they serve plus how fast the queue grows: lam = ready*capacity + d(waiting)/dt.
+    * Workers still starting are counted as already ordered, so we never order the same capacity twice.
+    * Besides keeping up with lam, order enough workers to drain the backlog within a horizon
+      (about one cold start, since new workers cannot help sooner).
+    * Scale down only after the recommendation has stayed lower for a window of at least one
+      cold start, so a short dip does not make us pay the cold start again.
     """
-    raise NotImplementedError("TODO: section 2, stage 6")
+    cap = obs.capacity
+    current = obs.ready + obs.starting
+    prev_t, prev_w = mem.get("prev", (obs.t, obs.waiting))
+    dt = max(1.0, obs.t - prev_t)
+    mem["prev"] = (obs.t, obs.waiting)
+
+    if obs.waiting > 0:
+        lam = obs.ready * cap + (obs.waiting - prev_w) / dt
+        lam = max(lam, 0.0)
+        horizon = max(obs.cold_s, 5.0)
+        desired = math.ceil((lam + obs.waiting / horizon) / cap)
+    else:
+        desired = current   # no backlog: the current fleet keeps up, do not guess higher
+
+    hist = mem.setdefault("recs", [])
+    hist.append((obs.t, desired))
+    window = max(30.0, 1.5 * obs.cold_s)
+    mem["recs"] = hist = [(t, d) for t, d in hist if obs.t - t <= window]
+    if desired < current:
+        desired = max(d for _, d in hist)
+    return max(desired, MIN_WORKERS)
 
 
 POLICIES = {"cpu": policy_cpu, "queue": policy_queue}
