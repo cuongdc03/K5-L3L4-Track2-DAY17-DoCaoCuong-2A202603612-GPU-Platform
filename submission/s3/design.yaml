@@ -1,0 +1,59 @@
+# Section 3 · machine-readable half of the design. DESIGN.md explains WHY.
+# Every number below is either (a) copied from results/s1.json or results/s2.json,
+# (b) derived from them with the formula in the comment, or (c) an ASSUMPTION marked [A].
+app:
+  name: "LogiX-VN parcel image classifier (100 sorting stations)"
+  one_line: "Sorting-station cameras send parcel images; the service returns a class so the belt routes each parcel in real time"
+load:
+  peak_rps: 12000          # [A] 100 stations x ~120 images/s per station (6 cameras x 20 fps) = 100x today's single station
+  peak_to_avg: 3           # [A] belts run in shifts; peak = all stations on the busiest shift
+  slo_p95_ms: 200          # belt must decide before the parcel passes the diverter
+  assumption_why: "Today one station sends ~120 img/s (6 cameras x 20 fps, assumed). 100x that is 12,000 img/s. Peak is 3x average because stations idle between shifts. If a station actually sends 60 img/s the GPU tier needs 2 replicas instead of 4; see DESIGN.md for the alternative scenario."
+tiers:
+  - name: "decode-preprocess"
+    kind: Deployment
+    bound: cpu             # JPEG decode + resize: CPU work
+    load_share: 1.0
+    per_replica_rps: 2740  # [A] 1.2 ms CPU per image x S(4)=3.29 from results/s2 scale_w1_processes (4 processes) -> 3.29 / 0.0012 = 2742 rps
+    target_util: 0.7
+    replicas_peak: 7       # ceil(12000 * 1.0 / (2740 * 0.7)) = ceil(6.26)
+    replicas_min: 2
+    latency_s: 0.004       # [A] decode 1.2 ms + queueing, W
+    in_flight: 48          # L = lambda * W = 12000 * 0.004
+    cold_start_s: 5        # [A] container start + libs, no GPU
+    scale_signal: cpu      # CPU-bound tier: CPU is a valid signal here
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: "gpu-inference"
+    kind: Deployment
+    bound: gpu
+    load_share: 1.0
+    per_replica_rps: 4754  # X_gpu_img_s from results/s1.json (T4, fp16, channels_last, batch 16)
+    target_util: 0.7
+    replicas_peak: 4       # ceil(12000 * 1.0 / (4754 * 0.7)) = ceil(3.61)
+    replicas_min: 1
+    latency_s: 0.02        # [A] micro-batch wait ~10 ms + infer p95 4.19 ms (S1) + network, W
+    in_flight: 240         # L = lambda * W = 12000 * 0.02
+    cold_start_s: 30       # [A] image pull + CUDA init + model load; S1's T_cold 0.294 s is model load only
+    scale_signal: queue_depth   # S2: CPU did not react (p95 wait 160 s); queue depth did (1 s)
+    gpu: {type: T4, per_replica: 1, sharing: dedicated}
+evidence:
+  from_s1: {X_gpu_img_s: 4754.236, T_cold_s: 0.2941}
+  from_s2: {queue_policy_p95_wait_s: 1, cpu_policy_p95_wait_s: 160}
+cost:
+  gpu_hour_usd: 0.526      # [A] on-demand g4dn.xlarge (1x T4); verify current price
+  gpu_hours_per_day_min: 24    # 1 replica x 24 h
+  gpu_hours_per_day_peak: 96   # 4 replicas x 24 h if peak lasted all day
+  usd_per_1k_requests: 0.0000487   # GPU only, at peak: (4 x 0.526 USD/h) / (12000 x 3600 / 1000 k-requests/h)
+failure_modes:
+  - what: "Belt restart after a stop: every station resends its backlog at once (burst far above the 12,000 img/s peak)"
+    detect: "queue_depth on gpu-inference above 1 s of fleet work (4 x 4754 = ~19,000 images) for 10 s; p95 latency over 200 ms"
+    respond: "Scale on queue depth, not CPU. Shed or defer re-scan requests and keep live belt traffic. Keep replicas_min above 1 during shift start so the burst is not paid for with a 30 s cold start."
+  - what: "New model version silently lowers accuracy (labels drift, parcels sent to the wrong chute)"
+    detect: "Shadow-compare 1% of traffic to the previous model; alert if agreement drops below 0.98 (the same guard S1 uses) or class distribution shifts"
+    respond: "Roll out as a 5% canary; automatic rollback to the previous model if the alert fires."
+  - what: "Scale-up pods are Running but not Ready (30 s cold start) while traffic keeps growing"
+    detect: "starting-pod count > 0 for longer than 30 s; queue_depth still rising; readiness probe failing"
+    respond: "readinessProbe passes only after the model is loaded. Pre-scale by schedule before each shift and keep headroom lambda x T_cold = 12000 x 30 s = 360,000 images of buffered work in the queue."
+  - what: "Lighting or camera change at one station makes decoded images blank or dark"
+    detect: "Per-station rate of low-confidence predictions or a single class dominating"
+    respond: "Route that station to a manual-sort fallback and alert maintenance; do not scale the GPU tier for it."
