@@ -71,7 +71,7 @@ Vì vậy, tăng gấp đôi worker không đồng nghĩa với tăng gấp đô
 
 ## 3. Policy autoscale: CPU so với queue
 
-*Chưa có số liệu CP4 nên chưa thể kết luận policy nào tốt hơn.*
+Số liệu từ cùng một lần chạy: trace seed 1782, `T_cold` = 0.294 s (từ `results/s1.json`), mô phỏng `sim.py`.
 
 ### So sánh bằng số
 
@@ -82,9 +82,11 @@ Cần lấy các chỉ số từ:
 
 | Chỉ số | CPU-based policy | Queue-based policy |
 |---|---:|---:|
-| p95 wait | Chưa đo | Chưa đo |
-| Worker-seconds | Chưa đo | Chưa đo |
-| Chi phí | Chưa đo | Chưa đo |
+| p95 wait | 160 s | 1 s |
+| Tỉ lệ vi phạm SLO (2 s) | 95.1% | 0% |
+| Worker-seconds | 243 | 560 |
+| Chi phí (worker-seconds + 0.2 × giây trễ quá SLO) | 31,073.8 | 560.0 |
+| Số lần đổi quy mô | 0 | 4 |
 
 ### Vì sao policy CPU phản ứng chậm khi hàng đợi dài?
 

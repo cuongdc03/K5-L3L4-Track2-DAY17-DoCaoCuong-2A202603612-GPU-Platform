@@ -5,13 +5,13 @@
 ## 1. Thông tin học viên
 
 - Họ và tên:
-- MSSV:
+- MSSV: 2A202603612
 - Lớp:
 - Email:
-- Link repo bài nộp:
+- Link repo bài nộp: https://github.com/cuongdc03/K5-L3L4-Track2-DAY17-DoCaoCuong-2A202603612-GPU-Platform
 - Ngày học Day17 theo lịch lớp:
-- Môi trường S1 và laptop S2:
-- Nguồn S1: số đo GPU của mình hoặc fixture dự phòng; ghi rõ lựa chọn và lý do.
+- Môi trường S1 và laptop S2: S1 chạy trên Colab (Tesla T4, 2 vCPU, Python 3.13.16, torch 2.14.1+cu130); S2/S3 chạy trên laptop macOS arm64 (10 CPU, Python 3.14.8)
+- Nguồn S1: số đo GPU thật của mình (không dùng fixture); chạy trên Colab T4.
 
 ## 2. Tóm tắt cách làm
 
