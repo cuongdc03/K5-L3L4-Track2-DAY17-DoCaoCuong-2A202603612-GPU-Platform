@@ -87,15 +87,35 @@ Số đo lấy từ `results/s1/bench_<tag>.json`; commit tương ứng ở `git
   - Tensor Cores chỉ tăng tốc những operation phù hợp, không phải toàn bộ pipeline.
   - Vì vậy, AMP mang lại mức tăng 27% thay vì gấp đôi.
 
+## infer-fp16
+
+- **Nút thắt:** Inference vẫn còn dư địa tối ưu về thời gian thực thi và memory bandwidth. Các phép tính FP32 sử dụng nhiều bộ nhớ hơn và chưa tận dụng tối đa khả năng xử lý Tensor Cores của GPU. Bằng chứng: sau amp, infer mới đạt 2.32× so với baseline (4080 / 1791 img/s), chưa tới ngưỡng 3.0× của `grade`, và phần infer chưa có tối ưu riêng nào (amp chỉ đổi train).
+
+- **Đổi gì:**
+  - Chuyển inference sang FP16 (`model.half()` và input `.half()`) để giảm kích thước dữ liệu và tận dụng mixed-precision hardware.
+  - Sử dụng `channels_last` (NHWC memory format) thay cho memory format mặc định NCHW để tối ưu layout dữ liệu cho các phép convolution trên GPU.
+  - Hai thay đổi FP16 và `channels_last` được gộp chung trong một tag `infer-fp16`.
+
+- **Số trước/sau** (trước = amp, sau = infer-fp16, cùng workload batch 16):
+  - Throughput: 4080 → 4754 img/s (+17%); so với baseline 1791 → 4754 img/s (2.65×).
+  - p50: 3.42 → 2.77 ms. p95: 3.72 → 4.19 ms (tăng nhẹ).
+  - Cold start: 0.20 → 0.29 s (tăng).
+  - Agreement: 0.9975 → 0.9975 (≥ 0.98).
+  - Memory usage không được đo trong bench này.
+
+- **Vì sao:**
+  - FP16 giảm lượng dữ liệu cần đọc/ghi, đồng thời có thể tận dụng Tensor Cores để tăng tốc phép toán.
+  - `channels_last` giúp GPU xử lý convolution hiệu quả hơn nhờ memory access pattern phù hợp.
+  - Kết hợp hai thay đổi cải thiện throughput và p50, nhưng p95 và cold start tăng nhẹ.
+  - Tuy nhiên, do FP16 và channels_last được gộp trong cùng một tag nên không thể kết luận chính xác mức tăng đến từ riêng FP16 hay channels_last.
+  - Đây là tối ưu inference. Train img/s trong lượt này tăng từ 3012 lên 3264 dù không đổi code train, đó là nhiễu giữa các lần chạy, không được quy cho thay đổi này.
+
 ## Tag được export
 
-`amp` → `results/s1.json`
+`infer-fp16` → `results/s1.json`
 
 **Lý do chọn:**
-
-- Đây là cấu hình có hiệu năng tốt nhất trong các thử nghiệm.
-- Đã xử lý bottleneck chính ở data preprocessing bằng GPU.
-- Tăng batch size giúp giảm số steps và cải thiện GPU utilization.
-- AMP tiếp tục cải thiện throughput thêm khoảng 27%.
-- `workers-pin` không mang lại hiệu quả trên môi trường Colab chỉ có 2 CPU cores.
-- Cấu hình `amp` là kết quả tổng hợp của các tối ưu có hiệu quả thực tế, phù hợp để export làm kết quả cuối cùng.
+- Infer throughput cao nhất trong các lượt (4754 img/s, 2.65× baseline); train vẫn ở mức ~3000 img/s (4.50× baseline) với loss không tệ hơn baseline.
+- Agreement 0.9975 nên fp16 không làm đổi dự đoán đáng kể so với tham chiếu fp32.
+- Giới hạn: chưa tách riêng được đóng góp của FP16 và channels_last; `T_cold` chuyển sang S2/S3 là 0.294 s (tăng so với 0.198 s của amp).
+- `workers-pin` không giúp ích và đã được hoàn tác, nên không nằm trong cấu hình export.
