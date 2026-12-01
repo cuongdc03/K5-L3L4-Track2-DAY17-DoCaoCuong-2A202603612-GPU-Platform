@@ -16,8 +16,18 @@ Nguồn: `results/env.json` (Colab, 1× Tesla T4, 2 vCPU).
 
 ## Câu 1 · Wheel PyTorch build cho CUDA mới hơn mức driver hỗ trợ sẽ báo lỗi gì, và lỗi nằm ở tầng nào?
 
-(tự trả lời)
+Lỗi nằm ở tầng CUDA Driver – Runtime compatibility, không phải tầng Python hay PyTorch API.
+
+Luồng hoạt động:
+1. PyTorch wheel được build với một phiên bản CUDA Runtime nhất định.
+2. Khi chạy, CUDA Runtime cần giao tiếp với NVIDIA Driver.
+3. Nếu driver quá cũ, không hỗ trợ CUDA Runtime mà wheel yêu cầu, quá trình khởi tạo CUDA có thể thất bại.
 
 ## Câu 2 · Image chỉ build cho `sm_90` chạy trên GPU của mình sẽ ra sao?
 
-(tự trả lời)
+Nguyên nhân nằm ở tầng CUDA Kernel / GPU Architecture compatibility.
+
+Giải thích:
+- sm_90 là kiến trúc GPU Streaming Multiprocessor của NVIDIA Hopper (ví dụ H100).
+- Khi build CUDA extension, compiler tạo machine code tương ứng với kiến trúc được chỉ định.
+- Nếu GPU đích không tương thích với binary đó và không có PTX phù hợp để JIT compile, kernel không thể thực thi.
