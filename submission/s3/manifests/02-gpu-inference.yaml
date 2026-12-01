@@ -1,0 +1,57 @@
+# Tier 2 of design.yaml: GPU inference, 1 dedicated T4 per replica.
+# 4 replicas at peak = ceil(12000 / (4754 * 0.7)); min 1.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-inference
+  labels: {app: parcel-classifier, tier: gpu-inference}
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # never drop below current Ready replicas
+  selector:
+    matchLabels: {app: parcel-classifier, tier: gpu-inference}
+  template:
+    metadata:
+      labels: {app: parcel-classifier, tier: gpu-inference}
+    spec:
+      nodeSelector:
+        accelerator: nvidia-t4
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: classifier
+          image: registry.logix-vn.example/parcel-classifier:1.0.0   # model version pinned in the image
+          ports: [{containerPort: 8000}]
+          env:
+            - {name: MODEL_DTYPE, value: "fp16"}         # S1: fp16 + channels_last
+            - {name: MAX_BATCH, value: "16"}             # S1 batch 16
+            - {name: BATCH_WAIT_MS, value: "10"}         # part of W = 0.02 s
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+            limits: {cpu: "2", memory: 4Gi, nvidia.com/gpu: 1}   # whole GPU, dedicated
+          # The pod is Running as soon as the container starts, but must NOT receive traffic
+          # until the model is on the GPU (cold start ~30 s incl. image pull, CUDA init, load).
+          startupProbe:
+            httpGet: {path: /ready, port: 8000}
+            periodSeconds: 5
+            failureThreshold: 18        # up to 90 s to load the model
+          readinessProbe:
+            httpGet: {path: /ready, port: 8000}   # returns 200 only after weights are loaded and warm-up ran
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8000}
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpu-inference
+spec:
+  selector: {app: parcel-classifier, tier: gpu-inference}
+  ports:
+    - {name: http, port: 8000, targetPort: 8000}

@@ -1,0 +1,20 @@
+# Scale the GPU tier on queue depth, not CPU. In S2 the CPU policy never scaled
+# (p95 wait 160 s) because IO-bound workers stay under the CPU target; the queue policy did (1 s).
+# Needs KEDA and a Prometheus metric exported by the dispatcher.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: gpu-inference
+spec:
+  scaleTargetRef: {name: gpu-inference}
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  cooldownPeriod: 45          # >= 1.5 x cold start (30 s): do not scale down and pay the cold start again
+  pollingInterval: 5          # same cadence as the S2 policy (DECIDE_EVERY = 5 s)
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(inference_queue_depth{tier="gpu-inference"})
+        # one replica clears X*rho = 4754*0.7 ~ 3327 img/s; target about one second of work per replica
+        threshold: "3300"
